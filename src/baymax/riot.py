@@ -136,8 +136,9 @@ class RiotClient:
             raise RiotError(not_found)
         if response.status_code in (401, 403):
             raise RiotError(
-                "A Riot recusou a chave de API. Chaves de desenvolvimento vencem em 24 horas: "
-                "gere outra em https://developer.riotgames.com/ e atualize RIOT_API_KEY."
+                "A Riot recusou a chave de API. Se você acabou de gerar a chave, espere um minuto e "
+                "tente de novo. Chaves de desenvolvimento vencem em 24 horas: gere outra em "
+                "https://developer.riotgames.com/ e atualize RIOT_API_KEY."
             )
         if response.status_code == 429:
             raise RiotError(
