@@ -97,3 +97,24 @@ def test_profile_separates_wins_from_losses():
     assert facts["mortes"] == (
         "Mortes por partida: 5,0 em média (2,0 nas vitórias, 8,0 nas derrotas)"
     )
+
+
+def test_objective_that_despawned_belongs_to_nobody():
+    herald = {
+        "type": "ELITE_MONSTER_KILL",
+        "timestamp": 730_000,
+        "monsterType": "RIFTHERALD",
+        "killerId": 0,
+        "killerTeamId": 300,
+    }
+    facts = _facts(*_with_events(_kill(720_000), herald))
+    assert "o inimigo, nenhum objetivo" in facts["objetivos"]
+    assert "Arauto" not in facts["morte_1"]
+
+
+def test_profile_counts_different_champions():
+    matches = SampleClient().recent_matches("", 2)
+    matches[0].champion = "Zed"
+    facts = {f.id: f.text for f in profile_facts(matches)}
+    assert facts["campeoes"] == "Campeões diferentes jogados: 2"
+    assert facts["campeao_1"].startswith("Zed: 1 partida, ")

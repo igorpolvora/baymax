@@ -80,7 +80,7 @@ METRICS = {
     "fatia_do_dano": Metric("Fatia do dano do time", 0, "%"),
     "visao_por_minuto": Metric("Placar de visão por minuto", 2),
     "sentinelas_de_controle": Metric("Sentinelas de controle compradas"),
-    "ouro_aos_10": Metric("Diferença de ouro na rota aos 10 min", 0),
+    "ouro_aos_10": Metric("Diferença de ouro para o oponente direto aos 10 min", 0),
 }
 
 
@@ -207,11 +207,12 @@ def summarize(match: dict[str, Any], timeline: dict[str, Any], puuid: str) -> Ma
     objectives = [e for e in events if e["type"] == "ELITE_MONSTER_KILL"]
     if objectives:
         ours = [e for e in objectives if e.get("killerTeamId") == me["teamId"]]
-        lost = [e for e in objectives if e.get("killerTeamId") not in (me["teamId"], 0, None)]
+        # Os times são 100 e 200; 300 é neutro, como o Arauto que some sem ser morto.
+        lost = [e for e in objectives if e.get("killerTeamId") == 300 - me["teamId"]]
         present = sum(_took_part(e, me["participantId"]) for e in ours)
         add(
             "objetivos",
-            f"Seu time fez {_count_monsters(ours)}; o inimigo fez {_count_monsters(lost)}. "
+            f"Seu time fez {_count_monsters(ours)}; o inimigo, {_count_monsters(lost)}. "
             f"Você participou de {present} dos {len(ours)} do seu time",
         )
     else:
@@ -243,7 +244,9 @@ def profile_facts(matches: list[Match]) -> list[Fact]:
     """Padrões de várias partidas: médias, vitória contra derrota, campeões e posições."""
     wins = [m for m in matches if m.win]
     losses = [m for m in matches if not m.win]
-    facts = [Fact("resultado", f"{len(wins)} vitórias em {len(matches)} partidas")]
+    facts = [
+        Fact("resultado", f"{_plural(len(wins), 'vitória')} em {_plural(len(matches), 'partida')}")
+    ]
     for key, metric in METRICS.items():
         overall = average(matches, key)
         if overall is None:
@@ -255,11 +258,22 @@ def profile_facts(matches: list[Match]) -> list[Fact]:
                 f" ({metric.format(in_wins)} nas vitórias, {metric.format(in_losses)} nas derrotas)"
             )
         facts.append(Fact(key, text))
+    champions = len({m.champion for m in matches})
+    facts.append(Fact("campeoes", f"Campeões diferentes jogados: {champions}"))
     for prefix, get in (("campeao", lambda m: m.champion), ("posicao", lambda m: m.role)):
         for index, (name, games) in enumerate(Counter(map(get, matches)).most_common(5), start=1):
             won = sum(m.win for m in matches if get(m) == name)
-            facts.append(Fact(f"{prefix}_{index}", f"{name}: {games} partidas, {won} vitórias"))
+            facts.append(
+                Fact(
+                    f"{prefix}_{index}",
+                    f"{name}: {_plural(games, 'partida')}, {_plural(won, 'vitória')}",
+                )
+            )
     return facts
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
 def _cs(player: dict[str, Any]) -> int:
