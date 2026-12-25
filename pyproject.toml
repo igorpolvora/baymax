@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "baymax"
+version = "0.1.0"
+description = "Coach de League of Legends: análise pós-jogo, perfil do jogador e chat."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "google-genai>=3.12,<4",
+    "httpx2>=2.18,<3",
+    "pydantic>=2",
+    "python-dotenv>=1",
+    "uvicorn>=0.30",
+]
+
+[project.scripts]
+baymax = "baymax.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/baymax"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

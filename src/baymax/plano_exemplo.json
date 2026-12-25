@@ -1,0 +1,300 @@
+{
+ "plano": {
+  "resumo": "Espere a Syndra gastar o empurrão, troque dano logo depois e coloque visão no rio antes de sair da rota.",
+  "build": {
+   "comeco": {
+    "item": 1056,
+    "por_que": "Compre com duas Poções de Vida e leve a Sentinela Invisível, que é grátis. O anel ajuda você a ficar mais tempo na rota."
+   },
+   "primeira_volta": {
+    "item": 3802,
+    "por_que": "Junte o ouro dele antes da primeira volta para a base, se der. Ele resolve a falta de mana e vira a Malevolência depois."
+   },
+   "botas": {
+    "item": 3020,
+    "por_que": "Suas habilidades passam por parte da resistência mágica do inimigo, e você desvia melhor das esferas."
+   },
+   "caminhos": [
+    {
+     "nome": "Plano padrão",
+     "itens": [
+      {
+       "item": 3118,
+       "por_que": "Sua ultimate volta mais rápido e queima o chão embaixo de quem ela acerta. Combina com as três investidas da Ahri."
+      },
+      {
+       "item": 4645,
+       "por_que": "Causa mais dano em quem está com pouca vida. É o item para terminar o abate."
+      },
+      {
+       "item": 3157,
+       "por_que": "Você para no tempo por 2,5 segundos e nada acerta você. Use quando a Syndra soltar a ultimate ou quando a luta fechar em cima de você."
+      }
+     ],
+     "nota": "Bom para quase toda partida."
+    },
+    {
+     "nome": "Estou na frente",
+     "itens": [
+      {
+       "item": 3118,
+       "por_que": "Sua ultimate volta mais rápido e queima o chão embaixo de quem ela acerta. Combina com as três investidas da Ahri."
+      },
+      {
+       "item": 4645,
+       "por_que": "Causa mais dano em quem está com pouca vida. É o item para terminar o abate."
+      },
+      {
+       "item": 3089,
+       "por_que": "Aumenta todo o seu poder de habilidade. Vale quando você está na frente e quase não morre."
+      }
+     ],
+     "nota": "Troca a proteção por mais dano."
+    },
+    {
+     "nome": "A Syndra está me matando",
+     "itens": [
+      {
+       "item": 3118,
+       "por_que": "Sua ultimate volta mais rápido e queima o chão embaixo de quem ela acerta. Combina com as três investidas da Ahri."
+      },
+      {
+       "item": 3102,
+       "por_que": "Um escudo bloqueia a próxima habilidade inimiga, até o empurrão que atordoa. E o dano da Syndra é mágico, então a resistência ajuda sempre."
+      },
+      {
+       "item": 4645,
+       "por_que": "Causa mais dano em quem está com pouca vida. É o item para terminar o abate."
+      }
+     ],
+     "nota": "O Véu da Banshee vem em segundo, para você ficar de pé."
+    },
+    {
+     "nome": "Eles têm resistência mágica",
+     "itens": [
+      {
+       "item": 3118,
+       "por_que": "Sua ultimate volta mais rápido e queima o chão embaixo de quem ela acerta. Combina com as três investidas da Ahri."
+      },
+      {
+       "item": 4645,
+       "por_que": "Causa mais dano em quem está com pouca vida. É o item para terminar o abate."
+      },
+      {
+       "item": 3135,
+       "por_que": "Ignora parte da resistência mágica. Se dois ou mais inimigos compraram essa defesa, é a hora dele."
+      }
+     ],
+     "nota": "O Cajado do Vazio fura a defesa deles."
+    }
+   ],
+   "runas": [
+    8112,
+    8139,
+    8140,
+    8106,
+    8226,
+    8210
+   ],
+   "feiticos": [
+    "SummonerFlash",
+    "SummonerDot"
+   ],
+   "ordem": [
+    "Q",
+    "W",
+    "E"
+   ]
+  },
+  "confronto": {
+   "titulo": "Um confronto equilibrado",
+   "equilibrio": "A Ahri vence entre 50% e 53% das vezes, conforme o site consultado.",
+   "cuidados": [
+    {
+     "habilidade": "E",
+     "texto": "É o empurrão. As esferas que ela empurra atordoam quem estiver na linha. Fique de lado em relação a elas. Quando ela gasta o E, começa a sua janela."
+    },
+    {
+     "habilidade": "Q",
+     "texto": "Dano na área e uma esfera que fica no chão. Depois de cada Q, dê um passo para sair da linha entre ela e a esfera."
+    },
+    {
+     "habilidade": "R",
+     "texto": "A partir do nível 6, ela lança todas as esferas em você. Com pouca vida, volte para a base antes de ela ter a chance."
+    }
+   ],
+   "etapas": [
+    {
+     "titulo": "Níveis 1 a 5",
+     "texto": "Seu Q alcança mais longe que o Q dela. Abata tropas de longe e só avance quando ela gastar o E.",
+     "destaque": false
+    },
+    {
+     "titulo": "Nível 6, a sua hora",
+     "texto": "Sua ultimate tem três investidas para desviar e perseguir.",
+     "destaque": true
+    },
+    {
+     "titulo": "Depois do primeiro item",
+     "texto": "Empurre as tropas e ajude outra rota. As três investidas ajudam a chegar rápido na luta, desde que o rio tenha visão.",
+     "destaque": false
+    }
+   ]
+  },
+  "micro": [
+   {
+    "nome": "Ela gastou o empurrão",
+    "passos": [
+     {
+      "habilidade": "E",
+      "titulo": "E, Encanto",
+      "texto": "Acerte primeiro. Ela anda na sua direção sem conseguir reagir."
+     },
+     {
+      "habilidade": "Q",
+      "titulo": "Q, Orbe da Ilusão",
+      "texto": "Lance em linha reta para acertar na ida e na volta."
+     },
+     {
+      "habilidade": "W",
+      "titulo": "W, Fogo de Raposa",
+      "texto": "Aperte junto do Q. Os fogos procuram o alvo sozinhos."
+     }
+    ],
+    "lembrete": "Se o Encanto errar, volte. Espere ela gastar o empurrão de novo e tente outra vez."
+   },
+   {
+    "nome": "O empurrão está pronto",
+    "passos": [
+     {
+      "habilidade": "Q",
+      "titulo": "Q de longe",
+      "texto": "Use no alcance máximo, em tropas e nela ao mesmo tempo."
+     },
+     {
+      "habilidade": "W",
+      "titulo": "W para se mover",
+      "texto": "Ele dá um impulso de velocidade. Use para sair da linha das esferas."
+     },
+     {
+      "habilidade": "E",
+      "titulo": "E guardado",
+      "texto": "Segure o Encanto. Ele também para quem tentar pular em você."
+     }
+    ],
+    "lembrete": "Nunca fique parado entre a Syndra e uma esfera no chão."
+   },
+   {
+    "nome": "Cheguei ao nível 6",
+    "passos": [
+     {
+      "habilidade": "R",
+      "titulo": "R para o lado",
+      "texto": "A primeira investida tira você da linha das esferas."
+     },
+     {
+      "habilidade": "E",
+      "titulo": "E de perto",
+      "texto": "De perto, o Encanto é bem mais difícil de desviar."
+     },
+     {
+      "habilidade": "Q",
+      "titulo": "Q e W juntos",
+      "texto": "Solte os dois enquanto ela anda até você."
+     },
+     {
+      "habilidade": "R",
+      "titulo": "R para terminar ou sair",
+      "texto": "Guarde a última investida. Ela decide se você persegue ou escapa."
+     }
+    ],
+    "lembrete": "Olhe o minimapa antes da primeira investida. Se não souber onde está o caçador inimigo, espere."
+   }
+  ],
+  "macro": [
+   {
+    "nome": "0 a 14 min",
+    "evitar_lado_inimigo": false,
+    "pontos": [
+     {
+      "lugar": "rio_de_cima",
+      "tipo": "visao",
+      "titulo": "Sentinela no rio, em cima",
+      "texto": "Empurre as tropas, coloque a sentinela e só então saia da rota."
+     },
+     {
+      "lugar": "rio_de_baixo",
+      "tipo": "visao",
+      "titulo": "Sentinela no rio, embaixo",
+      "texto": "Alterne com a de cima. Cubra o lado para onde você quer ir."
+     },
+     {
+      "lugar": "covil_do_dragao",
+      "tipo": "objetivo",
+      "titulo": "Dragão, a partir dos 5:00",
+      "texto": "Chegue antes, pelo seu lado do rio, junto com o caçador."
+     },
+     {
+      "lugar": "covil_do_barao",
+      "tipo": "objetivo",
+      "titulo": "Larvas do Vazio, aos 8:00",
+      "texto": "Se o seu caçador for, empurre a rota e ajude."
+     }
+    ]
+   },
+   {
+    "nome": "14 a 25 min",
+    "evitar_lado_inimigo": true,
+    "pontos": [
+     {
+      "lugar": "sua_metade_do_meio",
+      "tipo": "voce",
+      "titulo": "Fique na sua metade",
+      "texto": "Não sabe onde estão pelo menos três inimigos? Não entre na área marcada."
+     },
+     {
+      "lugar": "covil_do_dragao",
+      "tipo": "objetivo",
+      "titulo": "Dragão, com o time",
+      "texto": "Chegue um minuto antes, junto com o time."
+     },
+     {
+      "lugar": "covil_do_barao",
+      "tipo": "objetivo",
+      "titulo": "Arauto aos 15:00, Barão aos 20:00",
+      "texto": "Os dois aparecem no mesmo lugar. Coloque visão ali antes de cada um."
+     }
+    ]
+   },
+   {
+    "nome": "Depois de 25",
+    "evitar_lado_inimigo": false,
+    "pontos": [
+     {
+      "lugar": "sua_base",
+      "tipo": "voce",
+      "titulo": "Volte e gaste o ouro",
+      "texto": "Vá para a base cerca de um minuto e meio antes do Barão."
+     },
+     {
+      "lugar": "entrada_do_rio_no_topo",
+      "tipo": "visao",
+      "titulo": "Visão na entrada do rio",
+      "texto": "Chegue com uma sentinela antes do outro time."
+     },
+     {
+      "lugar": "covil_do_barao",
+      "tipo": "objetivo",
+      "titulo": "Barão, junto com o time",
+      "texto": "Fique atrás de quem aguenta dano e use o Encanto em quem avançar."
+     }
+    ]
+   }
+  ]
+ },
+ "consultado_em": "25/12/2026",
+ "aviso": "Plano de exemplo, montado com dados do OP.GG e do MID.GG.",
+ "partidas": 0,
+ "vitorias": 0,
+ "contra": 0
+}
