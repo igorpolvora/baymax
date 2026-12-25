@@ -33,12 +33,28 @@ MONSTERS = {
 # O mapa vai de 0 a cerca de 14.800 nos dois eixos, com a base azul em (0, 0).
 RIVER_SUM = 14_800
 RIVER_MARGIN = 2_000
+OWN_SIDE, RIVER, ENEMY_SIDE = "no seu lado do mapa", "perto do rio", "no lado inimigo do mapa"
+MONSTER_WEIGHT = {"DRAGON": 2, "RIFTHERALD": 2, "BARON_NASHOR": 3, "ATAKHAN": 3}
 
 
 @dataclass(frozen=True)
 class Fact:
     id: str
     text: str
+    # Só os fatos com hora marcada têm os campos abaixo. A posição é a porcentagem do
+    # mapa, com (0, 0) no canto superior esquerdo, como em uma imagem.
+    title: str = ""
+    at: int | None = None
+    x: float | None = None
+    y: float | None = None
+    good: bool = False
+    weight: int = 0
+
+
+@dataclass(frozen=True)
+class Death:
+    at: int
+    enemy_side: bool
 
 
 @dataclass
@@ -53,6 +69,10 @@ class Match:
     version: str
     stats: dict[str, float]
     facts: list[Fact] = field(default_factory=list)
+    kda: tuple[int, int, int] = (0, 0, 0)
+    blue_side: bool = True
+    gold_diff: list[int] = field(default_factory=list)
+    deaths: list[Death] = field(default_factory=list)
 
     @property
     def title(self) -> str:
@@ -64,23 +84,41 @@ class Match:
 @dataclass(frozen=True)
 class Metric:
     label: str
+    goal: str
     digits: int = 1
     suffix: str = ""
+    lower_is_better: bool = False
 
     def format(self, value: float) -> str:
         return number(value, self.digits) + self.suffix
 
+    def goal_text(self, target: float) -> str:
+        digits = 0 if float(target).is_integer() else self.digits
+        return self.goal.format(number(target, digits) + self.suffix)
+
 
 # As metas de treino só podem usar estas métricas, porque o Baymax consegue medi-las.
 METRICS = {
-    "cs_por_minuto": Metric("CS por minuto"),
-    "mortes": Metric("Mortes por partida"),
-    "mortes_antes_dos_15": Metric("Mortes antes dos 15 min"),
-    "participacao_em_abates": Metric("Participação em abates", 0, "%"),
-    "fatia_do_dano": Metric("Fatia do dano do time", 0, "%"),
-    "visao_por_minuto": Metric("Placar de visão por minuto", 2),
-    "sentinelas_de_controle": Metric("Sentinelas de controle compradas"),
-    "ouro_aos_10": Metric("Diferença de ouro para o oponente direto aos 10 min", 0),
+    "cs_por_minuto": Metric("CS por minuto", "Abater {} tropas por minuto"),
+    "mortes": Metric("Mortes por partida", "Morrer no máximo {} vezes", lower_is_better=True),
+    "mortes_antes_dos_15": Metric(
+        "Mortes antes dos 15 min",
+        "Morrer no máximo {} vezes até os 15 minutos",
+        lower_is_better=True,
+    ),
+    "participacao_em_abates": Metric(
+        "Participação em abates", "Participar de {} dos abates do time", 0, "%"
+    ),
+    "fatia_do_dano": Metric("Fatia do dano do time", "Causar {} do dano do time", 0, "%"),
+    "visao_por_minuto": Metric("Placar de visão por minuto", "Chegar a {} de visão por minuto", 2),
+    "sentinelas_de_controle": Metric(
+        "Sentinelas de controle compradas", "Comprar {} sentinelas de controle"
+    ),
+    "ouro_aos_10": Metric(
+        "Diferença de ouro para o oponente direto aos 10 min",
+        "Chegar aos 10 minutos com {} de ouro de diferença",
+        0,
+    ),
 }
 
 
@@ -218,8 +256,26 @@ def summarize(match: dict[str, Any], timeline: dict[str, Any], puuid: str) -> Ma
     else:
         lost = []
 
+    levels = _level_six(events, me, opponent)
+    if levels:
+        facts.append(levels)
+    facts += _solo_kills(events, me, players)
+    facts += _team_objectives(objectives, me)
+    wards = [
+        e["timestamp"]
+        for e in events
+        if e["type"] == "WARD_PLACED" and e.get("creatorId") == me["participantId"]
+    ]
     for index, event in enumerate(deaths, start=1):
-        add(f"morte_{index}", _describe_death(event, me, players, lost))
+        facts.append(_death_fact(index, event, me, players, lost, wards))
+
+    gold_diff = []
+    if opponent:
+        mine, theirs = str(me["participantId"]), str(opponent["participantId"])
+        gold_diff = [
+            f["participantFrames"][mine]["totalGold"] - f["participantFrames"][theirs]["totalGold"]
+            for f in frames
+        ]
 
     return Match(
         id=match["metadata"]["matchId"],
@@ -232,7 +288,26 @@ def summarize(match: dict[str, Any], timeline: dict[str, Any], puuid: str) -> Ma
         version=".".join(info["gameVersion"].split(".")[:2]),
         stats=stats,
         facts=facts,
+        kda=(me["kills"], me["deaths"], me["assists"]),
+        blue_side=me["teamId"] == 100,
+        gold_diff=gold_diff,
+        deaths=[Death(e["timestamp"], _side(e, me["teamId"]) == ENEMY_SIDE) for e in deaths],
     )
+
+
+def default_goals(matches: list[Match]) -> dict[str, float]:
+    """Metas a partir das médias, para quando não há uma análise do Claude."""
+    goals: dict[str, float] = {}
+    if deaths := average(matches, "mortes"):
+        goals["mortes"] = max(3, round(deaths * 0.8))
+    if vision := average(matches, "visao_por_minuto"):
+        goals["visao_por_minuto"] = round(vision * 1.15, 2)
+    # Suporte não disputa tropas, então a meta de farm não vale para quem joga mais disso.
+    supports = sum(m.role == ROLES["UTILITY"] for m in matches)
+    farm = average(matches, "cs_por_minuto")
+    if farm and supports <= len(matches) / 2:
+        goals["cs_por_minuto"] = round(farm * 1.1, 1)
+    return goals
 
 
 def average(matches: list[Match], metric: str) -> float | None:
@@ -312,16 +387,110 @@ def _count_monsters(events: list[dict[str, Any]]) -> str:
     return ", ".join(f"{total}x {name}" for name, total in counts.items()) or "nenhum objetivo"
 
 
-def _describe_death(
+def _place(event: dict[str, Any]) -> dict[str, float]:
+    position = event.get("position")
+    if not position:
+        return {}
+    return {
+        "x": round(100 * position["x"] / RIVER_SUM, 1),
+        "y": round(100 - 100 * position["y"] / RIVER_SUM, 1),
+    }
+
+
+def _side(event: dict[str, Any], team_id: int) -> str:
+    position = event.get("position")
+    if not position:
+        return ""
+    offset = position["x"] + position["y"] - RIVER_SUM
+    if abs(offset) <= RIVER_MARGIN:
+        return RIVER
+    return OWN_SIDE if (offset < 0) == (team_id == 100) else ENEMY_SIDE
+
+
+def _level_six(
+    events: list[dict[str, Any]], me: dict[str, Any], opponent: dict[str, Any] | None
+) -> Fact | None:
+    times = {
+        e["participantId"]: e["timestamp"]
+        for e in events
+        if e["type"] == "LEVEL_UP" and e.get("level") == 6
+    }
+    mine = times.get(me["participantId"])
+    theirs = times.get(opponent["participantId"]) if opponent else None
+    if mine is None or theirs is None:
+        return None
+    first = mine < theirs
+    return Fact(
+        "nivel_6",
+        f"Nível 6 aos {clock(mine)}; {opponent['championName']} chegou aos {clock(theirs)}",
+        title="Nível 6 antes do oponente" if first else "Nível 6 depois do oponente",
+        at=mine,
+        good=first,
+        weight=1,
+    )
+
+
+def _solo_kills(
+    events: list[dict[str, Any]], me: dict[str, Any], players: dict[int, dict[str, Any]]
+) -> list[Fact]:
+    kills = [
+        e
+        for e in events
+        if e["type"] == "CHAMPION_KILL"
+        and e.get("killerId") == me["participantId"]
+        and not e.get("assistingParticipantIds")
+    ]
+    facts = []
+    for index, event in enumerate(kills, start=1):
+        victim = players[event["victimId"]]["championName"]
+        where = _side(event, me["teamId"])
+        facts.append(
+            Fact(
+                f"abate_{index}",
+                f"Abate sem ajuda aos {clock(event['timestamp'])} em {victim} {where}".strip(),
+                title=f"Abate sem ajuda em {victim}",
+                at=event["timestamp"],
+                good=True,
+                weight=3,
+                **_place(event),
+            )
+        )
+    return facts
+
+
+def _team_objectives(objectives: list[dict[str, Any]], me: dict[str, Any]) -> list[Fact]:
+    mine = [
+        e
+        for e in objectives
+        if e["monsterType"] in MONSTER_WEIGHT and _took_part(e, me["participantId"])
+    ]
+    return [
+        Fact(
+            f"objetivo_{index}",
+            f"Participou do objetivo {_monster(event)} aos {clock(event['timestamp'])}",
+            title=f"Presente no objetivo: {_monster(event)}",
+            at=event["timestamp"],
+            good=True,
+            weight=MONSTER_WEIGHT[event["monsterType"]],
+            **_place(event),
+        )
+        for index, event in enumerate(mine, start=1)
+    ]
+
+
+def _death_fact(
+    index: int,
     event: dict[str, Any],
     me: dict[str, Any],
     players: dict[int, dict[str, Any]],
     lost_objectives: list[dict[str, Any]],
-) -> str:
+    wards: list[int],
+) -> Fact:
+    at = event["timestamp"]
     killer = players.get(event.get("killerId", 0))
-    text = f"Morte aos {clock(event['timestamp'])}"
-    if position := event.get("position"):
-        text += f" {_map_side(position, me['teamId'])}"
+    where = _side(event, me["teamId"])
+    title = f"Morte {where or 'no mapa'}"
+    text = f"Morte aos {clock(at)} {where}".strip()
     if killer:
         text += f", para {killer['championName']}"
         helpers = len(event.get("assistingParticipantIds", []))
@@ -331,18 +500,19 @@ def _describe_death(
             text += " sozinho"
     else:
         text += ", para torre, tropa ou monstro"
-    followed = next(
-        (e for e in lost_objectives if 0 <= e["timestamp"] - event["timestamp"] <= MINUTE), None
-    )
+    unseen = not any(at - 2 * MINUTE <= ward <= at for ward in wards)
+    if unseen:
+        text += "; nenhuma sentinela sua nos 2 minutos anteriores"
+    followed = next((e for e in lost_objectives if 0 <= e["timestamp"] - at <= MINUTE), None)
     if followed:
-        seconds = (followed["timestamp"] - event["timestamp"]) // 1000
-        text += f"; o inimigo fez {_monster(followed)} {seconds} s depois"
-    return text
-
-
-def _map_side(position: dict[str, int], team_id: int) -> str:
-    offset = position["x"] + position["y"] - RIVER_SUM
-    if abs(offset) <= RIVER_MARGIN:
-        return "perto do rio"
-    blue_side = offset < 0
-    return "no seu lado do mapa" if blue_side == (team_id == 100) else "no lado inimigo do mapa"
+        monster = _monster(followed)
+        title = f"Morte logo antes do objetivo: {monster}"
+        text += f"; o inimigo fez {monster} {(followed['timestamp'] - at) // 1000} s depois"
+    return Fact(
+        f"morte_{index}",
+        text,
+        title=title,
+        at=at,
+        weight=1 + unseen + 2 * bool(followed),
+        **_place(event),
+    )

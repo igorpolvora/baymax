@@ -10,9 +10,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.25,<3",
+    "fastapi>=0.115",
     "httpx2>=2.18,<3",
     "pydantic>=2",
     "python-dotenv>=1",
+    "uvicorn>=0.30",
 ]
 
 [project.scripts]

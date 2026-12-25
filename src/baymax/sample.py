@@ -75,7 +75,7 @@ def build(seed: int) -> tuple[dict[str, Any], dict[str, Any]]:
     match = {
         "metadata": metadata,
         "info": {
-            "gameCreation": 1_766_600_000_000 - seed * 86_400_000,
+            "gameCreation": 1_798_100_000_000 - seed * 86_400_000,
             "gameDuration": minutes * 60,
             "gameType": "MATCHED_GAME",
             "gameVersion": "0.0.1",
@@ -120,13 +120,40 @@ def _events(rng: random.Random, minutes: int, blue_wins: bool) -> list[dict[str,
                 "killerId": killer,
                 "killerTeamId": 100 if blue else 200,
                 "assistingParticipantIds": helpers,
+                "position": {"x": 9_866, "y": 4_414}
+                if monster == "DRAGON"
+                else {"x": 5_007, "y": 10_471},
             }
         )
+    for pid in range(1, 11):
+        events.append(
+            {
+                "type": "LEVEL_UP",
+                "participantId": pid,
+                "level": 6,
+                "timestamp": rng.randint(410, 500) * 1000,
+            }
+        )
+        events += [
+            {
+                "type": "WARD_PLACED",
+                "creatorId": pid,
+                "wardType": "YELLOW_TRINKET",
+                "timestamp": minute * 60_000,
+            }
+            for minute in range(rng.randint(3, 5), minutes, rng.randint(3, 5))
+        ]
     return sorted(events, key=lambda e: e["timestamp"])
 
 
 def _frames(rng: random.Random, minutes: int, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     pace = {pid: rng.uniform(0.85, 1.15) for pid in range(1, 11)}
+    gold = dict.fromkeys(pace, 500)
+    golds = [dict(gold)]
+    for _ in range(minutes):
+        for pid in gold:
+            gold[pid] += round(rng.uniform(150, 620) * pace[pid])
+        golds.append(dict(gold))
     return [
         {
             "timestamp": minute * 60_000,
@@ -135,7 +162,7 @@ def _frames(rng: random.Random, minutes: int, events: list[dict[str, Any]]) -> l
             ],
             "participantFrames": {
                 str(pid): {
-                    "totalGold": 500 + round(380 * minute * pace[pid]),
+                    "totalGold": golds[minute][pid],
                     "xp": round(480 * minute * pace[pid]),
                     "minionsKilled": round(CS_PER_MINUTE[(pid - 1) % 5] * minute * pace[pid]),
                     "jungleMinionsKilled": 0,

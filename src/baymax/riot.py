@@ -4,21 +4,20 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 import httpx2 as httpx
 
+from .errors import RiotError
 from .metrics import Match, is_reviewable, summarize
 
 REGIONS = ("americas", "europe", "asia", "sea")
 MAX_IDS_PER_PAGE = 100
 MAX_ATTEMPTS = 4
-
-
-class RiotError(Exception):
-    """Falha com uma mensagem que pode ser mostrada ao jogador."""
+PARALLEL_DOWNLOADS = 6
 
 
 def parse_riot_id(text: str) -> tuple[str, str]:
@@ -53,12 +52,12 @@ class RiotClient:
             params={"start": 0, "count": min(MAX_IDS_PER_PAGE, count * 3)},
         )
         matches: list[Match] = []
-        for match_id in ids:
-            raw = self._match(match_id, puuid)
-            if is_reviewable(raw, puuid):
-                matches.append(summarize(raw, self._timeline(match_id, puuid), puuid))
-            if len(matches) == count:
-                break
+        with ThreadPoolExecutor(PARALLEL_DOWNLOADS) as pool:
+            while ids and len(matches) < count:
+                missing = count - len(matches)
+                batch, ids = ids[:missing], ids[missing:]
+                found = pool.map(lambda match_id: self._summary(match_id, puuid), batch)
+                matches += [match for match in found if match]
         if not matches:
             raise RiotError(
                 "Não achei partidas recentes em Summoner's Rift para esse jogador. "
@@ -76,6 +75,12 @@ class RiotClient:
                 f"A partida {match_id} não pode ser analisada: só vale Summoner's Rift "
                 "contra outros jogadores, sem remake."
             )
+        return summarize(raw, self._timeline(match_id, puuid), puuid)
+
+    def _summary(self, match_id: str, puuid: str) -> Match | None:
+        raw = self._match(match_id, puuid)
+        if not is_reviewable(raw, puuid):
+            return None
         return summarize(raw, self._timeline(match_id, puuid), puuid)
 
     def _puuid(self, riot_id: str) -> str:

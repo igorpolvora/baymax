@@ -1,7 +1,8 @@
 import httpx2 as httpx
 import pytest
 
-from baymax.riot import RiotClient, RiotError
+from baymax.errors import RiotError
+from baymax.riot import RiotClient
 from baymax.sample import PUUID, build
 
 

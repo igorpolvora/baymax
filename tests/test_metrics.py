@@ -54,6 +54,7 @@ def test_death_is_linked_to_objective_lost_right_after():
     facts = _facts(*_with_events(_kill(720_000, helpers=[7]), dragon))
     assert facts["morte_1"] == (
         "Morte aos 12:00 no lado inimigo do mapa, para Syndra com 1 assistência; "
+        "nenhuma sentinela sua nos 2 minutos anteriores; "
         "o inimigo fez dragão 40 s depois"
     )
 

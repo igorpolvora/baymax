@@ -5,7 +5,8 @@ import httpx2 as httpx
 import pytest
 
 from baymax import cli
-from baymax.coach import Coach, CoachError
+from baymax.coach import Coach
+from baymax.errors import CoachError
 from baymax.sample import SampleClient
 
 MATCHES = SampleClient().recent_matches("", 3)
@@ -71,6 +72,7 @@ def point(title, *evidence, **extra):
 
 
 REVIEW = {
+    "titulo": "Título.",
     "resumo": "Resumo.",
     "acertos": [point("Real", "kda", "inventado"), point("Sem base", "inventado")],
     "erros": [point("Farm", "farm", como_corrigir="Treine.")],
@@ -112,8 +114,8 @@ def test_chat_keeps_the_conversation_and_resumes_pauses():
     fake = FakeClaude(("Pesquisando. ", "pause_turn"), ("Pronto.", "end_turn"), ("Ok.", "end_turn"))
     chat = coach(fake).chat(MATCHES)
     printed = []
-    chat.ask("Como jogo contra Syndra?", printed.append)
-    chat.ask("E no late?", printed.append)
+    printed += chat.ask("Como jogo contra Syndra?")
+    printed += chat.ask("E no late?")
     assert "".join(printed) == "Pesquisando. Pronto.Ok."
     roles = [m["role"] for m in fake.requests[2]["messages"]]
     assert roles == ["user", "assistant", "assistant", "user"]
@@ -125,8 +127,8 @@ def test_chat_forgets_a_turn_that_failed():
     fake = FakeClaude(httpx.Response(429, json=error), ("Oi.", "end_turn"))
     chat = coach(fake).chat(MATCHES)
     with pytest.raises(CoachError, match="Limite de uso"):
-        chat.ask("primeira", print)
-    chat.ask("segunda", print)
+        list(chat.ask("primeira"))
+    list(chat.ask("segunda"))
     assert [m["content"] for m in fake.requests[1]["messages"]] == ["segunda"]
 
 
@@ -141,7 +143,7 @@ def test_commands_end_to_end(monkeypatch, capsys):
         assert cli.main([command, "--exemplo"]) == 0
     output = capsys.readouterr().out
     assert "Como corrigir: Treine." in output
-    assert "CS por minuto: de " in output and "para 7,5" in output
+    assert "Abater 7,5 tropas por minuto (sua média é " in output
     assert "Baymax: Oi!" in output
 
 

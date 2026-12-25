@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Iterator
 from typing import Any, Literal, TypeVar
 
 import anthropic
 from pydantic import BaseModel, Field, ValidationError
 
+from .errors import CoachError, CredentialError
 from .metrics import METRICS, Fact, Match, average, profile_facts
 
 MODEL = "claude-opus-5-6"
@@ -20,7 +21,9 @@ MAX_PAUSES = 5
 
 PERSONA = """\
 Você é o Baymax, coach de League of Legends. Fale em português do Brasil, com o \
-vocabulário que jogadores brasileiros usam, em tom calmo, direto e encorajador.
+vocabulário que jogadores brasileiros usam. Seu tom é acolhedor e leve, bom para a \
+família toda: sem bronca, sem palavrão e sem ironia. Use frases curtas e explique em \
+poucas palavras os termos que um iniciante não conhece.
 
 Você recebe fatos medidos nas partidas do jogador, cada um com um ID. Baseie o que \
 disser sobre o jogador nesses fatos. Eles não mostram tudo: você não viu o replay, \
@@ -44,15 +47,11 @@ diferença entre vitórias e derrotas pode ser acaso: diga isso quando for o cas
 
 CHAT_TASK = """\
 Converse com o jogador e tire dúvidas de matchup, build, macro e treino, usando o \
-histórico abaixo quando ajudar. Responda de forma curta, como em um chat de terminal, sem \
-tabelas. Campeões, itens e runas mudam a cada patch: pesquise na web antes de recomendar \
+histórico abaixo quando ajudar. Responda em um ou dois parágrafos curtos, em texto corrido, \
+sem Markdown. Campeões, itens e runas mudam a cada patch: pesquise na web antes de recomendar \
 build ou matchup que dependa do patch atual, e diga de qual patch é a informação. A versão que \
 aparece nas partidas é a numeração interna da API, que pode diferir do nome público do \
 patch. Se não conseguir confirmar algo, avise."""
-
-
-class CoachError(Exception):
-    """Falha com uma mensagem que pode ser mostrada ao jogador."""
 
 
 class Point(BaseModel):
@@ -66,6 +65,7 @@ class Mistake(Point):
 
 
 class Review(BaseModel):
+    titulo: str = Field(description="O que marcou a partida, em até oito palavras.")
     resumo: str = Field(description="O que decidiu a partida, em até duas frases.")
     acertos: list[Point]
     erros: list[Mistake]
@@ -92,7 +92,7 @@ class Coach:
         self._client = client or anthropic.Anthropic()
 
     def review(self, match: Match) -> Review:
-        review = self._ask(REVIEW_TASK, _match_text(match), Review)
+        review = self.ask(REVIEW_TASK, _match_text(match), Review)
         known = {fact.id for fact in match.facts}
         review.acertos = _grounded(review.acertos, known)
         review.erros = _grounded(review.erros, known)
@@ -102,15 +102,23 @@ class Coach:
         facts = profile_facts(matches)
         content = f"{_facts_text(facts)}\n\nPartidas, da mais nova para a mais antiga:\n"
         content += "\n".join(f"- {m.title}" for m in matches)
-        profile = self._ask(PROFILE_TASK, content, Profile)
+        profile = self.ask(PROFILE_TASK, content, Profile)
         profile.padroes = _grounded(profile.padroes, {fact.id for fact in facts})
         profile.metas = [g for g in profile.metas if average(matches, g.metrica) is not None]
         return profile
 
-    def chat(self, matches: list[Match]) -> Chat:
-        return Chat(self._client, matches)
+    def chat(self, matches: list[Match]) -> Conversation:
+        history = "\n\n".join(_match_text(match) for match in matches)
+        return self.conversation(
+            f"{PERSONA}\n\n{CHAT_TASK}\n\n"
+            f"# Médias das últimas {len(matches)} partidas\n{_facts_text(profile_facts(matches))}"
+            f"\n\n# Partidas, da mais nova para a mais antiga\n\n{history}"
+        )
 
-    def _ask(self, task: str, content: str, output: type[Output]) -> Output:
+    def conversation(self, system: str) -> Conversation:
+        return Conversation(self._client, system)
+
+    def ask(self, task: str, content: str, output: type[Output]) -> Output:
         try:
             response = self._client.beta.messages.parse(
                 model=MODEL,
@@ -132,34 +140,30 @@ class Coach:
         return response.parsed_output
 
 
-class Chat:
-    """Uma conversa com o histórico do jogador no contexto e busca na web."""
+class Conversation:
+    """Uma conversa com busca na web."""
 
-    def __init__(self, client: anthropic.Anthropic, matches: list[Match]):
+    def __init__(self, client: anthropic.Anthropic, system: str):
         self._client = client
+        self._system = system
         self._messages: list[dict[str, Any]] = []
         self._container: str | None = None
-        history = "\n\n".join(_match_text(match) for match in matches)
-        self._system = (
-            f"{PERSONA}\n\n{CHAT_TASK}\n\n"
-            f"# Médias das últimas {len(matches)} partidas\n{_facts_text(profile_facts(matches))}"
-            f"\n\n# Partidas, da mais nova para a mais antiga\n\n{history}"
-        )
+        self.sources: dict[str, str] = {}
 
-    def ask(self, question: str, on_text: Callable[[str], None]) -> list[tuple[str, str]]:
-        """Envia uma pergunta, transmite a resposta e devolve as fontes (título, URL)."""
+    def ask(self, question: str) -> Iterator[str]:
+        """Transmite a resposta. Ao terminar, `sources` tem as fontes dela (URL e título)."""
         # Só guarda o turno se ele terminar bem, para um erro não estragar a conversa.
         messages = [*self._messages, {"role": "user", "content": question}]
-        sources: dict[str, str] = {}
+        self.sources = {}
         for _ in range(MAX_PAUSES):
-            response = self._stream(messages, on_text)
+            response = yield from self._stream(messages)
             messages.append({"role": "assistant", "content": response.content})
             if response.container:
                 self._container = response.container.id
             for block in response.content:
                 for citation in getattr(block, "citations", None) or []:
                     if url := getattr(citation, "url", None):
-                        sources[url] = citation.title or url
+                        self.sources[url] = citation.title or url
             if response.stop_reason != "pause_turn":
                 break
         if response.stop_reason == "refusal":
@@ -169,9 +173,8 @@ class Chat:
                 f"A resposta foi interrompida ({response.stop_reason}). Tente de novo."
             )
         self._messages = messages
-        return [(title, url) for url, title in sources.items()]
 
-    def _stream(self, messages: list[dict[str, Any]], on_text: Callable[[str], None]) -> Any:
+    def _stream(self, messages: list[dict[str, Any]]) -> Iterator[str]:
         extra = {"container": self._container} if self._container else {}
         try:
             with self._client.beta.messages.stream(
@@ -185,8 +188,7 @@ class Chat:
                 **FALLBACK,
                 **extra,
             ) as stream:
-                for text in stream.text_stream:
-                    on_text(text)
+                yield from stream.text_stream
                 return stream.get_final_message()
         except (anthropic.AnthropicError, TypeError) as error:
             raise _friendly(error) from error
@@ -218,7 +220,7 @@ def _friendly(error: Exception) -> CoachError:
         # O SDK levanta TypeError quando não encontra credencial nenhuma.
         if isinstance(error, TypeError) and "authentication" not in str(error):
             raise error
-        return CoachError(
+        return CredentialError(
             "Falta uma credencial válida do Claude. Rode `ant auth login` ou defina "
             "ANTHROPIC_API_KEY no .env."
         )

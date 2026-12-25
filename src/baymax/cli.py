@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 import sys
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
 
-from .coach import Chat, Coach, CoachError, Point, Profile, Review
+from .coach import Coach, Conversation, Point, Profile, Review
+from .errors import BaymaxError, CoachError, RiotError
 from .metrics import METRICS, Fact, Match, average, profile_facts
-from .riot import REGIONS, RiotClient, RiotError
+from .riot import REGIONS, RiotClient
 from .sample import SampleClient
 
 CACHE_DIR = Path.home() / ".cache" / "baymax"
@@ -26,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         args.run(args)
-    except (RiotError, CoachError) as error:
+    except BaymaxError as error:
         print(f"\n{error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -57,6 +59,12 @@ def _parser() -> argparse.ArgumentParser:
     chat = commands.add_parser("chat", parents=[common], help="conversa com o coach")
     chat.add_argument("--partidas", type=_count, default=10, help="de 1 a 20; padrão: 10")
     chat.set_defaults(run=_chat)
+
+    site = commands.add_parser("site", help="abre o site do Baymax neste computador")
+    site.add_argument("--porta", type=int, default=8000, help="padrão: 8000")
+    site.add_argument("--rede", action="store_true", help="deixa abrir no celular, no mesmo Wi-Fi")
+    site.add_argument("--exemplo", action="store_true", help="usa partidas fictícias")
+    site.set_defaults(run=_site)
     return parser
 
 
@@ -122,17 +130,41 @@ def _chat(args: argparse.Namespace) -> None:
             _answer(chat, question)
 
 
-def _answer(chat: Chat, question: str) -> None:
+def _site(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    from .web import Site, create_app
+
+    app = create_app(Site(CACHE_DIR, sample=args.exemplo))
+    print(f"Baymax em http://localhost:{args.porta} (Ctrl+C para parar)")
+    if args.rede:
+        print(f"No celular, no mesmo Wi-Fi: http://{_local_ip()}:{args.porta}")
+        print("Qualquer pessoa nessa rede pode abrir o site e usar suas chaves enquanto ele roda.")
+    host = "0.0.0.0" if args.rede else "127.0.0.1"
+    uvicorn.run(app, host=host, port=args.porta, log_level="warning")
+
+
+def _local_ip() -> str:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))  # não envia nada, só escolhe a interface
+            return probe.getsockname()[0]
+        except OSError:
+            return "IP-deste-computador"
+
+
+def _answer(chat: Conversation, question: str) -> None:
     print("\nBaymax: ", end="", flush=True)
     try:
-        sources = chat.ask(question, lambda text: print(text, end="", flush=True))
+        for text in chat.ask(question):
+            print(text, end="", flush=True)
     except CoachError as error:
         print(f"\n{error}")
         return
     print()
-    if sources:
+    if chat.sources:
         print("\nFontes:")
-        for title, url in sources:
+        for url, title in chat.sources.items():
             print(f"  {title}: {url}")
 
 
@@ -169,5 +201,5 @@ def _print_profile(profile: Profile, matches: list[Match]) -> None:
     for goal in profile.metas:
         metric = METRICS[goal.metrica]
         current = metric.format(average(matches, goal.metrica))
-        print(f"\n- {metric.label}: de {current} para {metric.format(goal.alvo)}")
+        print(f"\n- {metric.goal_text(goal.alvo)} (sua média é {current})")
         print(f"  {goal.como_treinar}")
