@@ -11,7 +11,7 @@ MAX_BAD, MAX_GOOD = 3, 2
 
 
 def moments(match: Match, review: Review | None) -> list[dict[str, Any]]:
-    """Momentos da análise do Claude ou, sem ela, os fatos de maior peso da partida."""
+    """Momentos da análise do Gemini ou, sem ela, os fatos de maior peso da partida."""
     if review is None:
         timed = sorted(
             (f for f in match.facts if f.at is not None), key=lambda f: f.weight, reverse=True

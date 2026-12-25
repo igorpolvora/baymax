@@ -162,10 +162,6 @@ def _answer(chat: Conversation, question: str) -> None:
         print(f"\n{error}")
         return
     print()
-    if chat.sources:
-        print("\nFontes:")
-        for url, title in chat.sources.items():
-            print(f"  {title}: {url}")
 
 
 def _print_facts(facts: list[Fact]) -> None:

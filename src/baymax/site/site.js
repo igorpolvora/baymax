@@ -48,7 +48,6 @@ const num = (value, digits = 0) =>
   value.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-const safeUrl = (url) => (/^https?:\/\//.test(url) ? url : "#");
 // Mortes e sentinelas são contagens: em uma partida, "5" lê melhor que "5,0".
 const metric = (key, value) =>
   num(value, Number.isInteger(value) && !key.includes("minuto") ? 0 : S.game.metricas[key].casas) + S.game.metricas[key].sufixo;
@@ -152,8 +151,7 @@ function momentCard(m, match) {
 }
 
 function bubble(m) {
-  return h`<div class="bubble ${m.mine ? "mine" : ""}">${m.text ? m.text.split(/\n{2,}/).map((p) => h`<p>${p}</p>`) : typing("Baymax está escrevendo")}
-    ${m.fontes?.length ? h`<div class="sources"><span class="muted">Fontes:</span>${m.fontes.map((f) => h`<a href="${safeUrl(f.url)}" target="_blank" rel="noopener noreferrer">${f.titulo}</a>`)}</div>` : ""}</div>`;
+  return h`<div class="bubble ${m.mine ? "mine" : ""}">${m.text ? m.text.split(/\n{2,}/).map((p) => h`<p>${p}</p>`) : typing("Baymax está escrevendo")}</div>`;
 }
 
 function talk() {
@@ -297,14 +295,14 @@ function prepare() {
   const p = S.plan;
   return h`<main class="page"><div class="row" style="gap:16px 40px"><div class="stack" style="flex:999 1 400px;min-width:0;gap:12px">
         ${p && duo(p.campeao, p.oponente, 72)}<h1>${p ? "Seu plano para a próxima partida" : "Vamos preparar a próxima partida"}</h1>
-        <p style="max-width:60ch;font-size:19px">${p ? p.resumo : "Diga quem você vai jogar. Eu pesquiso o que está funcionando na versão atual do jogo e monto um plano."}</p></div>
+        <p style="max-width:60ch;font-size:19px">${p ? p.resumo : "Diga quem você vai jogar. Eu olho o que estão comprando em partidas ranqueadas recentes e monto um plano."}</p></div>
       <div style="width:clamp(110px,14vw,170px)">${bot(S.busy.plan ? "pensando" : p ? { build: "oi", confronto: "pensando", micro: "festa", macro: "colo" }[S.tab] : "oi")}</div></div>
     <form class="card stack" style="gap:16px" data-submit="plan"><div class="fields">
         <label class="field">Seu campeão<select name="campeao" data-change="prep" required>${options(S.prep.campeao, "Escolha")}</select></label>
         <label class="field">Oponente<select name="oponente" data-change="prep">${options(S.prep.oponente, "Ainda não sei")}</select></label>
         <label class="field">Posição<select name="posicao" data-change="prep">${Object.entries(S.game.posicoes).map(([v, t]) => h`<option value="${v}" ${v === S.prep.posicao ? new Html("selected") : ""}>${t[0].toUpperCase() + t.slice(1)}</option>`)}</select></label></div>
       <div class="row" style="gap:10px 18px"><button class="btn main big" ${S.busy.plan ? new Html("disabled") : ""}>${S.busy.plan ? "Montando o plano..." : p ? "Montar outro plano" : "Montar o plano"}</button>
-        ${S.busy.plan && h`<span class="muted" role="status">Estou pesquisando builds. Pode levar um ou dois minutos.</span>`}</div>${failure("plan")}</form>
+        ${S.busy.plan && h`<span class="muted" role="status">Estou procurando partidas com esse campeão. Pode levar um ou dois minutos.</span>`}</div>${failure("plan")}</form>
     ${p && plan(p)}</main>`;
 }
 
@@ -313,7 +311,7 @@ function plan(p) {
   return h`${p.aviso && h`<p class="note"><strong>Atenção</strong>${p.aviso}</p>`}
     <div class="tabs" role="group" aria-label="Partes do plano">${tabs.map(([id, name]) => h`<button data-do="tab" data-value="${id}" aria-pressed="${id === S.tab}">${name}</button>`)}</div>
     ${{ build: planBuild, confronto: planMatchup, micro: planMicro, macro: planMacro }[S.tab](p)}
-    <p class="muted small">Versão ${p.versao} do jogo, consulta em ${p.consultado_em}. ${p.fontes.length ? h`Fontes: ${p.fontes.map((f, i) => h`${i ? ", " : ""}<a href="${safeUrl(f.url)}" target="_blank" rel="noopener noreferrer">${f.titulo}</a>`)}. ` : ""}As dicas são do Baymax. Mapa, itens, habilidades e campeões são imagens da Riot Games, que não endossa o Baymax.</p>
+    <p class="muted small">Versão ${p.versao} do jogo, consulta em ${p.consultado_em}. ${p.amostra.partidas ? `Itens, runas e feitiços baseados em ${plural(p.amostra.partidas, "partida ranqueada", "partidas ranqueadas")} com ${p.campeao.nome}, com ${plural(p.amostra.vitorias, "vitória", "vitórias")}${p.oponente ? `; ${p.amostra.contra} contra ${p.oponente.nome}` : ""}. ` : ""}As dicas são escritas por uma IA e podem errar. Mapa, itens, habilidades e campeões são imagens da Riot Games, que não endossa o Baymax.</p>
     <div><a class="btn main big" href="#conversa">Tirar uma dúvida com o Baymax</a></div>`;
 }
 
@@ -445,7 +443,6 @@ function ask(text) {
         rest = lines.pop();
         for (const event of lines.map((l) => JSON.parse(l))) {
           if (event.erro) throw new Error(event.erro);
-          if (event.fontes) answer.fontes = event.fontes;
           if (event.texto) answer.text += event.texto;
         }
         // Troca só o balão, para o resto da tela não piscar a cada palavra.

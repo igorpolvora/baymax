@@ -4,8 +4,9 @@ from importlib.resources import files
 import httpx2 as httpx
 import pytest
 from fastapi.testclient import TestClient
-from test_coach import REVIEW, FakeClaude, coach, point
+from test_coach import REVIEW, FakeGemini, coach, point
 
+from baymax.builds import Game, Sample, Shopping
 from baymax.coach import Review
 from baymax.gamedata import GameDataSource
 from baymax.metrics import Match
@@ -19,6 +20,20 @@ PLAN = {**PLAYER, "campeao": "Ahri", "oponente": "Syndra", "posicao": "MIDDLE"}
 
 def plan_json():
     return json.loads(files("baymax").joinpath("plano_exemplo.json").read_text(encoding="utf-8"))
+
+
+def sample_games(count):
+    build = plan_json()["plano"]["build"]
+    spells = ("SummonerDot", "SummonerFlash")
+    items = (build["caminhos"][0]["itens"][0]["item"],)
+    games = [
+        Game(f"BR1_{i}", 1, "p", "16.24", "Syndra", i % 2 == 0, tuple(build["runas"]), spells, items)
+        for i in range(count)
+    ]
+    shopping = [(g, Shopping((), (), items, ("W", "Q", "E"))) for g in games]
+    if not games:
+        return Sample([], [], [], [], [])
+    return Sample(games, shopping, build["runas"], list(spells), ["W", "Q", "E"])
 
 
 class FakeDataDragon:
@@ -77,8 +92,8 @@ class FakeDataDragon:
     def _summoner(self):
         return {
             "data": {
-                s: {"id": s, "name": s, "image": {"full": "x.png"}, "modes": ["CLASSIC"]}
-                for s in ("SummonerFlash", "SummonerDot")
+                s: {"id": s, "name": s, "key": key, "image": {"full": "x.png"}, "modes": ["CLASSIC"]}
+                for s, key in (("SummonerFlash", "4"), ("SummonerDot", "14"))
             }
         }
 
@@ -106,14 +121,16 @@ def dragon():
 
 @pytest.fixture
 def open_site(tmp_path, dragon, monkeypatch):
-    """Um site com partidas de exemplo, mas que usa o Claude (falso) para as análises."""
+    """Um site com partidas de exemplo, mas que usa o Gemini (falso) para as análises."""
     monkeypatch.setattr("baymax.web.RiotClient", lambda *args, **kwargs: SampleClient())
     monkeypatch.setenv("RIOT_API_KEY", "chave")
 
-    def build(*replies, sample=False):
-        fake = FakeClaude(*replies)
+    def build(*replies, sample=False, games=6):
+        found = sample_games(games)
+        monkeypatch.setattr("baymax.web.Site.builds", lambda *args: found)
+        fake = FakeGemini(*replies)
         data = GameDataSource(transport=httpx.MockTransport(dragon))
-        site = Site(tmp_path, sample=sample, coach=coach(fake), gamedata=data)
+        site = Site(tmp_path, sample=sample, coach=coach(fake), gamedata=data, collect=False)
         return TestClient(create_app(site)), fake
 
     return build
@@ -129,7 +146,7 @@ def test_player_has_matches_and_goals(open_site):
 
 
 def test_review_is_paid_only_once(open_site):
-    client, fake = open_site((json.dumps(REVIEW), "end_turn"))
+    client, fake = open_site((json.dumps(REVIEW), "STOP"))
     request = {**PLAYER, "partida": "EXEMPLO_1"}
     first = client.post("/api/analise", json=request).json()
     assert client.post("/api/analise", json=request).json() == first
@@ -139,33 +156,55 @@ def test_review_is_paid_only_once(open_site):
     assert client.post("/api/jogador", json=PLAYER).json()["partidas"][0]["analise"]
 
 
-def test_plan_is_researched_checked_and_cached_per_version(open_site, dragon):
+def test_plan_uses_real_games_and_is_cached_per_version(open_site, dragon):
     plan = plan_json()["plano"]
     plan["build"]["caminhos"][0]["itens"].append({"item": 7000, "por_que": "Não existe à venda."})
-    answers = [("Notas da pesquisa.", "end_turn"), (json.dumps(plan), "end_turn")]
-    client, fake = open_site(*answers)
+    plan["build"]["runas"] = [1]
+    answer = (json.dumps(plan), "STOP")
+    client, fake = open_site(answer)
     body = client.post("/api/plano", json=PLAN).json()
     assert len(body["build"]["caminhos"][0]["itens"]) == 3
     assert body["build"]["comeco"]["atributos"] == "90 de Mana"
+    assert len(body["build"]["runas"]) == 6
+    assert [a["tecla"] for a in body["build"]["ordem"]] == ["W", "Q", "E"]
+    assert body["amostra"] == {"partidas": 6, "vitorias": 3, "contra": 6}
+    assert body["aviso"] == ""
     assert body["macro"][0]["pontos"][0]["x"] == 40
     assert body["historico"]["oponente"]["partidas"] == 20
-    assert "Notas da pesquisa." in fake.requests[1]["messages"][0]["content"]
-    assert "323003" not in fake.requests[1]["messages"][0]["content"]
+    prompt = fake.requests[0]["contents"][0]["parts"][0]["text"]
+    assert "Todas as partidas: 6 partida(s), 3 vitória(s)" in prompt
+    assert "323003" not in prompt
     client.post("/api/plano", json=PLAN)
-    assert len(fake.requests) == 2
+    assert len(fake.requests) == 1
 
     dragon.version = "17.1.1"
-    client, fake = open_site(*answers)
-    assert client.post("/api/plano", json=PLAN).json()["versao"] == "17.1"
+    client, fake = open_site(answer)
+    body = client.post("/api/plano", json=PLAN).json()
+    assert body["versao"] == "17.1"
+    assert "versão anterior" in body["aviso"]
+    assert len(fake.requests) == 1
+
+
+def test_weak_plan_is_redone_when_there_are_more_games(open_site, tmp_path, monkeypatch):
+    answer = (json.dumps(plan_json()["plano"]), "STOP")
+    client, fake = open_site(answer, answer, answer, games=0)
+    for _ in range(2):
+        assert "Não achei partidas" in client.post("/api/plano", json=PLAN).json()["aviso"]
+    assert len(fake.requests) == 1
+    [saved] = (tmp_path / "ia").iterdir()
+    old = {**json.loads(saved.read_text(encoding="utf-8")), "consultado_em": "01/01/2026"}
+    saved.write_text(json.dumps(old), encoding="utf-8")
+    client.post("/api/plano", json=PLAN)
     assert len(fake.requests) == 2
+    monkeypatch.setattr("baymax.web.Site.enough_games", lambda *args: True)
+    client.post("/api/plano", json=PLAN)
+    assert len(fake.requests) == 3
 
 
 def test_incomplete_plan_is_not_cached(open_site):
     plan = plan_json()["plano"]
-    bad = {**plan, "build": {**plan["build"], "runas": [1]}}
-    notes = ("Notas.", "end_turn")
     client, _ = open_site(
-        notes, (json.dumps(bad), "end_turn"), notes, (json.dumps(plan), "end_turn")
+        (json.dumps({**plan, "micro": []}), "STOP"), (json.dumps(plan), "STOP")
     )
     failed = client.post("/api/plano", json=PLAN)
     assert failed.status_code == 502
@@ -173,19 +212,19 @@ def test_incomplete_plan_is_not_cached(open_site):
     assert client.post("/api/plano", json=PLAN).status_code == 200
 
 
-def test_sample_plan_needs_no_claude(open_site):
+def test_sample_plan_needs_no_gemini(open_site):
     client, fake = open_site(sample=True)
     assert client.post("/api/plano", json=PLAN).json()["build"]["runas"]
     assert not fake.requests
 
 
 def test_chat_streams_and_remembers(open_site):
-    client, fake = open_site(("Oi!", "end_turn"), ("De novo.", "end_turn"))
+    client, fake = open_site(("Oi!", "STOP"), ("De novo.", "STOP"))
     request = {**PLAYER, "conversa": "conversa-1"}
     lines = client.post("/api/chat", json={**request, "mensagem": "olá"}).text.splitlines()
-    assert [json.loads(line) for line in lines] == [{"texto": "Oi!"}, {"fontes": []}]
+    assert "".join(json.loads(line)["texto"] for line in lines) == "Oi!"
     client.post("/api/chat", json={**request, "mensagem": "e aí?"})
-    assert len(fake.requests[1]["messages"]) == 3
+    assert len(fake.requests[1]["contents"]) == 3
 
 
 def test_missing_riot_key_is_explained(open_site, monkeypatch):

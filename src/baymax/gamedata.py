@@ -18,6 +18,8 @@ LANGUAGE = "pt_BR"
 VERSION_TTL = 3600
 # Itens de outros modos repetem os do Rift com IDs mais longos.
 MAX_ITEM_ID = 9_999
+# Abaixo disso, um item sem evolução é inicial, poção ou sentinela.
+FINISHED_ITEM_GOLD = 2_000
 
 
 def plain(text: str) -> str:
@@ -82,6 +84,7 @@ class GameData:
                 "nome": plain(item["name"]),
                 "ouro": item["gold"]["total"],
                 "imagem": self._image("item", item["image"]["full"]),
+                "tipo": _item_kind(item),
                 "atributos": ", ".join(filter(None, map(plain, parts))),
                 "efeito": plain(
                     re.sub(r"<stats>.*?</stats>", "", item["description"], flags=re.DOTALL)
@@ -109,6 +112,7 @@ class GameData:
         return {
             spell["id"]: {
                 "id": spell["id"],
+                "chave": spell["key"],
                 "nome": spell["name"],
                 "imagem": self._image("spell", spell["image"]["full"]),
             }
@@ -144,6 +148,13 @@ class GameData:
 
     def _data(self, name: str) -> Any:
         return fetch(self._http, f"/cdn/{self.version}/data/{LANGUAGE}/{name}.json")
+
+
+def _item_kind(item: dict[str, Any]) -> str:
+    if "Boots" in item.get("tags", []) and item.get("from"):
+        return "botas"
+    finished = not item.get("into") and item["gold"]["total"] >= FINISHED_ITEM_GOLD
+    return "completo" if finished else ""
 
 
 class GameDataSource:

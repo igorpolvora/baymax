@@ -1,23 +1,34 @@
-"""A parte do Baymax que usa o Claude: análise, perfil e chat."""
+"""A parte do Baymax que usa o Gemini: análise, perfil e chat."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import os
+from collections.abc import Callable, Iterator
 from typing import Any, Literal, TypeVar
 
-import anthropic
+import httpx2 as httpx
+from google import genai
+from google.genai import errors, types
 from pydantic import BaseModel, Field, ValidationError
 
 from .errors import CoachError, CredentialError
 from .metrics import METRICS, Fact, Match, average, profile_facts
 
-MODEL = "claude-opus-5-6"
-# Se um filtro de segurança recusar o pedido por engano, a API tenta outro modelo.
-FALLBACK: dict[str, Any] = {
-    "betas": ["server-side-fallback-2026-07-01"],
-    "fallbacks": "default",
+# Na cota gratuita cada modelo tem um limite diário próprio. O primeiro é melhor e tem
+# poucos pedidos por dia; o segundo tem bem mais. Se um falhar, o outro responde.
+BEST_MODEL = "gemini-3.8-flash"
+LIGHT_MODEL = "gemini-3.5-flash-lite"
+ANALYSIS_MODELS = (BEST_MODEL, LIGHT_MODEL)
+CHAT_MODELS = (LIGHT_MODEL, BEST_MODEL)
+TIMEOUT_MS = 180_000
+# Limite atingido, modelo indisponível para a conta ou servidor sobrecarregado.
+TRY_ANOTHER_MODEL = {404, 429, 500, 503, 504}
+BLOCKED = {
+    types.FinishReason.SAFETY,
+    types.FinishReason.BLOCKLIST,
+    types.FinishReason.PROHIBITED_CONTENT,
+    types.FinishReason.RECITATION,
 }
-MAX_PAUSES = 5
 
 PERSONA = """\
 Você é o Baymax, coach de League of Legends. Fale em português do Brasil, com o \
@@ -48,10 +59,11 @@ diferença entre vitórias e derrotas pode ser acaso: diga isso quando for o cas
 CHAT_TASK = """\
 Converse com o jogador e tire dúvidas de matchup, build, macro e treino, usando o \
 histórico abaixo quando ajudar. Responda em um ou dois parágrafos curtos, em texto corrido, \
-sem Markdown. Campeões, itens e runas mudam a cada patch: pesquise na web antes de recomendar \
-build ou matchup que dependa do patch atual, e diga de qual patch é a informação. A versão que \
-aparece nas partidas é a numeração interna da API, que pode diferir do nome público do \
-patch. Se não conseguir confirmar algo, avise."""
+sem Markdown. Você não tem acesso à internet, e campeões, itens e runas mudam a cada \
+atualização. Se houver uma lista de itens abaixo, ela é da versão atual: recomende só itens \
+dela. Não cite taxas de vitória nem mudanças recentes do jogo que não estejam aqui, e avise \
+quando não tiver certeza. Para uma build completa, sugira a tela Preparar do site, que usa \
+partidas ranqueadas recentes."""
 
 
 class Point(BaseModel):
@@ -88,8 +100,8 @@ Output = TypeVar("Output", bound=BaseModel)
 
 
 class Coach:
-    def __init__(self, client: anthropic.Anthropic | None = None):
-        self._client = client or anthropic.Anthropic()
+    def __init__(self, client: genai.Client | None = None):
+        self._client = client or _client()
 
     def review(self, match: Match) -> Review:
         review = self.ask(REVIEW_TASK, _match_text(match), Review)
@@ -107,91 +119,112 @@ class Coach:
         profile.metas = [g for g in profile.metas if average(matches, g.metrica) is not None]
         return profile
 
-    def chat(self, matches: list[Match]) -> Conversation:
+    def chat(self, matches: list[Match], items: str = "") -> Conversation:
         history = "\n\n".join(_match_text(match) for match in matches)
-        return self.conversation(
+        system = (
             f"{PERSONA}\n\n{CHAT_TASK}\n\n"
             f"# Médias das últimas {len(matches)} partidas\n{_facts_text(profile_facts(matches))}"
             f"\n\n# Partidas, da mais nova para a mais antiga\n\n{history}"
         )
-
-    def conversation(self, system: str) -> Conversation:
+        if items:
+            system += f"\n\n# Itens da versão atual\n{items}"
         return Conversation(self._client, system)
 
     def ask(self, task: str, content: str, output: type[Output]) -> Output:
+        config = types.GenerateContentConfig(
+            system_instruction=f"{PERSONA}\n\n{task}",
+            response_mime_type="application/json",
+            response_json_schema=output.model_json_schema(),
+        )
+        response = _first_that_works(
+            ANALYSIS_MODELS,
+            lambda model: self._client.models.generate_content(
+                model=model, contents=content, config=config
+            ),
+        )
+        _check_finished(response)
         try:
-            response = self._client.beta.messages.parse(
-                model=MODEL,
-                max_tokens=16_000,
-                system=f"{PERSONA}\n\n{task}",
-                messages=[{"role": "user", "content": content}],
-                output_format=output,
-                output_config={"effort": "medium"},
-                **FALLBACK,
-            )
+            return output.model_validate_json(response.text or "")
         except ValidationError as error:
-            raise CoachError("O Claude devolveu uma resposta incompleta. Tente de novo.") from error
-        except (anthropic.AnthropicError, TypeError) as error:
-            raise _friendly(error) from error
-        if response.stop_reason != "end_turn" or response.parsed_output is None:
-            raise CoachError(
-                f"O Claude não concluiu a resposta ({response.stop_reason}). Tente de novo."
-            )
-        return response.parsed_output
+            raise CoachError("O Gemini devolveu uma resposta incompleta. Tente de novo.") from error
 
 
 class Conversation:
-    """Uma conversa com busca na web."""
-
-    def __init__(self, client: anthropic.Anthropic, system: str):
+    def __init__(self, client: genai.Client, system: str):
         self._client = client
-        self._system = system
-        self._messages: list[dict[str, Any]] = []
-        self._container: str | None = None
-        self.sources: dict[str, str] = {}
+        self._config = types.GenerateContentConfig(system_instruction=system)
+        self._messages: list[types.ContentDict] = []
 
     def ask(self, question: str) -> Iterator[str]:
-        """Transmite a resposta. Ao terminar, `sources` tem as fontes dela (URL e título)."""
+        """Transmite a resposta aos pedaços."""
         # Só guarda o turno se ele terminar bem, para um erro não estragar a conversa.
-        messages = [*self._messages, {"role": "user", "content": question}]
-        self.sources = {}
-        for _ in range(MAX_PAUSES):
-            response = yield from self._stream(messages)
-            messages.append({"role": "assistant", "content": response.content})
-            if response.container:
-                self._container = response.container.id
-            for block in response.content:
-                for citation in getattr(block, "citations", None) or []:
-                    if url := getattr(citation, "url", None):
-                        self.sources[url] = citation.title or url
-            if response.stop_reason != "pause_turn":
-                break
-        if response.stop_reason == "refusal":
-            raise CoachError("O Claude não pôde responder a isso. Tente perguntar de outro jeito.")
-        if response.stop_reason != "end_turn":
-            raise CoachError(
-                f"A resposta foi interrompida ({response.stop_reason}). Tente de novo."
-            )
-        self._messages = messages
+        messages = [*self._messages, _message("user", question)]
 
-    def _stream(self, messages: list[dict[str, Any]]) -> Iterator[str]:
-        extra = {"container": self._container} if self._container else {}
+        def start(model: str) -> tuple[Any, Iterator[Any]]:
+            stream = self._client.models.generate_content_stream(
+                model=model, contents=messages, config=self._config
+            )
+            # O pedido só é feito ao ler o primeiro pedaço.
+            return next(stream, None), stream
+
+        chunk, stream = _first_that_works(CHAT_MODELS, start)
+        answer, last = "", chunk
+        while chunk is not None:
+            last = chunk
+            if chunk.text:
+                answer += chunk.text
+                yield chunk.text
+            try:
+                chunk = next(stream, None)
+            except (errors.APIError, httpx.HTTPError) as error:
+                raise _friendly(error) from error
+        _check_finished(last)
+        if not answer:
+            raise CoachError("O Gemini devolveu uma resposta vazia. Tente de novo.")
+        self._messages = [*messages, _message("model", answer)]
+
+
+def _client() -> genai.Client:
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise CredentialError(
+            "Falta a chave do Gemini. Crie uma grátis em https://aistudio.google.com/apikey, "
+            "defina GEMINI_API_KEY no arquivo .env e reinicie o Baymax."
+        )
+    return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=TIMEOUT_MS))
+
+
+Reply = TypeVar("Reply")
+
+
+def _first_that_works(models: tuple[str, ...], call: Callable[[str], Reply]) -> Reply:
+    failure: errors.APIError | None = None
+    for model in models:
         try:
-            with self._client.beta.messages.stream(
-                model=MODEL,
-                max_tokens=64_000,
-                system=self._system,
-                messages=messages,
-                tools=[{"type": "web_search_20260318", "name": "web_search", "max_uses": 5}],
-                output_config={"effort": "medium"},
-                cache_control={"type": "ephemeral"},
-                **FALLBACK,
-                **extra,
-            ) as stream:
-                yield from stream.text_stream
-                return stream.get_final_message()
-        except (anthropic.AnthropicError, TypeError) as error:
+            return call(model)
+        except errors.APIError as error:
+            if error.code not in TRY_ANOTHER_MODEL:
+                raise _friendly(error) from error
+            # O limite diz mais ao jogador do que uma falha passageira do outro modelo.
+            if failure is None or error.code == 429:
+                failure = error
+        except httpx.HTTPError as error:
             raise _friendly(error) from error
+    raise _friendly(failure) from failure
+
+
+def _check_finished(response: types.GenerateContentResponse | None) -> None:
+    candidate = response.candidates[0] if response and response.candidates else None
+    reason = candidate.finish_reason if candidate else None
+    if reason == types.FinishReason.STOP:
+        return
+    if response and response.prompt_feedback or reason in BLOCKED:
+        raise CoachError("O Gemini não pôde responder a isso. Tente perguntar de outro jeito.")
+    raise CoachError("A resposta do Gemini foi interrompida. Tente de novo.")
+
+
+def _message(role: str, text: str) -> types.ContentDict:
+    return {"role": role, "parts": [{"text": text}]}
 
 
 def _facts_text(facts: list[Fact]) -> str:
@@ -215,21 +248,20 @@ def _grounded(points: list[PointType], known: set[str]) -> list[PointType]:
     return [point for point in points if point.evidencias]
 
 
-def _friendly(error: Exception) -> CoachError:
-    if isinstance(error, (anthropic.AuthenticationError, TypeError)):
-        # O SDK levanta TypeError quando não encontra credencial nenhuma.
-        if isinstance(error, TypeError) and "authentication" not in str(error):
-            raise error
+def _friendly(error: Exception | None) -> CoachError:
+    if isinstance(error, httpx.HTTPError):
+        return CoachError("Não consegui falar com a API do Gemini. Confira sua conexão.")
+    if not isinstance(error, errors.APIError):
+        return CoachError(f"Falha ao falar com o Gemini: {error}")
+    # Uma chave errada volta como 400, igual a um pedido malformado.
+    if error.code in (401, 403) or "API key" in (error.message or ""):
         return CredentialError(
-            "Falta uma credencial válida do Claude. Rode `ant auth login` ou defina "
-            "ANTHROPIC_API_KEY no .env."
+            "O Google recusou a chave do Gemini. Confira GEMINI_API_KEY no arquivo .env e "
+            "reinicie o Baymax."
         )
-    if isinstance(error, anthropic.RateLimitError):
-        return CoachError("Limite de uso do Claude atingido. Espere um pouco e tente de novo.")
-    if isinstance(error, anthropic.APIStatusError):
+    if error.code == 429:
         return CoachError(
-            f"A API do Claude respondeu com erro {error.status_code}: {error.message}"
+            "A cota gratuita do Gemini acabou por enquanto. Espere um minuto e tente de novo; "
+            "se continuar, o limite do dia acabou e volta amanhã."
         )
-    if isinstance(error, anthropic.APIConnectionError):
-        return CoachError("Não consegui falar com a API do Claude. Confira sua conexão.")
-    return CoachError(f"Falha ao falar com o Claude: {error}")
+    return CoachError(f"A API do Gemini respondeu com erro {error.code}: {error.message}")

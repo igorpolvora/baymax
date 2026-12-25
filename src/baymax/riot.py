@@ -11,13 +11,14 @@ from urllib.parse import quote
 
 import httpx2 as httpx
 
-from .errors import RiotError
+from .errors import RiotError, RiotLimitError, RiotRequestError
 from .metrics import Match, is_reviewable, summarize
 
 REGIONS = ("americas", "europe", "asia", "sea")
 MAX_IDS_PER_PAGE = 100
 MAX_ATTEMPTS = 4
 PARALLEL_DOWNLOADS = 6
+SOLO_QUEUE = 420
 
 
 def parse_riot_id(text: str) -> tuple[str, str]:
@@ -35,6 +36,7 @@ class RiotClient:
         cache_dir: Path | None = None,
         transport: httpx.BaseTransport | None = None,
         sleep=time.sleep,
+        wait: bool = True,
     ):
         self._http = httpx.Client(
             headers={"X-Riot-Token": api_key}, timeout=20, transport=transport
@@ -42,10 +44,11 @@ class RiotClient:
         self._region = region
         self._cache_dir = cache_dir
         self._sleep = sleep
+        self._attempts = MAX_ATTEMPTS if wait else 1
 
     def recent_matches(self, riot_id: str, count: int) -> list[Match]:
         """As últimas `count` partidas analisáveis, da mais nova para a mais antiga."""
-        puuid = self._puuid(riot_id)
+        puuid = self.puuid(riot_id)
         ids = self._get(
             self._region,
             f"/lol/match/v5/matches/by-puuid/{puuid}/ids",
@@ -66,7 +69,7 @@ class RiotClient:
         return matches
 
     def match(self, riot_id: str, match_id: str) -> Match:
-        puuid = self._puuid(riot_id)
+        puuid = self.puuid(riot_id)
         raw = self._match(match_id, puuid)
         if puuid not in raw["metadata"]["participants"]:
             raise RiotError(f"{riot_id} não jogou a partida {match_id}.")
@@ -75,15 +78,27 @@ class RiotClient:
                 f"A partida {match_id} não pode ser analisada: só vale Summoner's Rift "
                 "contra outros jogadores, sem remake."
             )
-        return summarize(raw, self._timeline(match_id, puuid), puuid)
+        return summarize(raw, self.timeline(match_id, puuid), puuid)
+
+    def ranked_ids(self, puuid: str, count: int) -> list[str]:
+        """As últimas partidas ranqueadas solo de alguém."""
+        return self._get(
+            self._region,
+            f"/lol/match/v5/matches/by-puuid/{puuid}/ids",
+            params={"queue": SOLO_QUEUE, "start": 0, "count": count},
+        )
+
+    def raw_match(self, match_id: str) -> dict[str, Any]:
+        """Uma partida como a Riot a entrega, sem guardar cópia em disco."""
+        return self._get(self._region, f"/lol/match/v5/matches/{match_id}")
 
     def _summary(self, match_id: str, puuid: str) -> Match | None:
         raw = self._match(match_id, puuid)
         if not is_reviewable(raw, puuid):
             return None
-        return summarize(raw, self._timeline(match_id, puuid), puuid)
+        return summarize(raw, self.timeline(match_id, puuid), puuid)
 
-    def _puuid(self, riot_id: str) -> str:
+    def puuid(self, riot_id: str) -> str:
         name, tag = parse_riot_id(riot_id)
         # A account-v1 não existe na rota "sea"; as contas são globais.
         region = "asia" if self._region == "sea" else self._region
@@ -93,7 +108,7 @@ class RiotClient:
     def _match(self, match_id: str, puuid: str) -> dict[str, Any]:
         return self._cached(match_id, "", puuid)
 
-    def _timeline(self, match_id: str, puuid: str) -> dict[str, Any]:
+    def timeline(self, match_id: str, puuid: str) -> dict[str, Any]:
         return self._cached(match_id, "/timeline", puuid)
 
     def _cached(self, match_id: str, suffix: str, puuid: str) -> dict[str, Any]:
@@ -128,17 +143,17 @@ class RiotClient:
         not_found: str = "A Riot não encontrou esse recurso.",
     ) -> Any:
         url = f"https://{region}.api.riotgames.com{path}"
-        for attempt in range(1, MAX_ATTEMPTS + 1):
+        for attempt in range(1, self._attempts + 1):
             try:
                 response = self._http.get(url, params=params)
             except httpx.HTTPError as error:
                 raise RiotError(f"Não consegui falar com a API da Riot: {error}") from error
             retryable = response.status_code == 429 or response.status_code >= 500
-            if not retryable or attempt == MAX_ATTEMPTS:
+            if not retryable or attempt == self._attempts:
                 break
             self._sleep(float(response.headers.get("Retry-After", 2**attempt)))
         if response.status_code == 404:
-            raise RiotError(not_found)
+            raise RiotRequestError(not_found)
         if response.status_code in (401, 403):
             raise RiotError(
                 "A Riot recusou a chave de API. Se você acabou de gerar a chave, espere um minuto e "
@@ -146,9 +161,10 @@ class RiotClient:
                 "https://developer.riotgames.com/ e atualize RIOT_API_KEY."
             )
         if response.status_code == 429:
-            raise RiotError(
-                "Limite de chamadas da Riot atingido. Espere dois minutos e tente de novo."
+            raise RiotLimitError(
+                "Limite de chamadas da Riot atingido. Espere dois minutos e tente de novo.",
+                float(response.headers.get("Retry-After", 120)),
             )
         if response.is_error:
-            raise RiotError(f"A API da Riot respondeu com erro {response.status_code}.")
+            raise RiotRequestError(f"A API da Riot respondeu com erro {response.status_code}.")
         return response.json()

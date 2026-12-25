@@ -1,14 +1,14 @@
 # Baymax
 
 Coach de League of Legends, em site e no terminal. Ele lê suas partidas pela API da Riot, calcula as
-métricas e usa o Claude para explicar o que elas mostram.
+métricas e usa o Gemini, na cota gratuita, para explicar o que elas mostram.
 
 | Comando | O que faz |
 | --- | --- |
 | `baymax site` | Abre o site: conversa, preparação da próxima partida, análise e progresso |
 | `baymax analisar "Nome#BR1"` | Análise pós-jogo: acertos, erros, como corrigir e o foco da próxima partida |
 | `baymax perfil "Nome#BR1"` | Padrões das últimas partidas e metas de treino |
-| `baymax chat "Nome#BR1"` | Conversa sobre matchup, build e macro, com seu histórico e busca na web |
+| `baymax chat "Nome#BR1"` | Conversa sobre matchup, build e macro, com seu histórico |
 
 ## Instalação
 
@@ -21,7 +21,7 @@ uv sync
 ```
 
 Para ver o site e as métricas com partidas fictícias, sem nenhuma chave (o que depende do
-Claude fica indisponível):
+Gemini fica indisponível):
 
 ```
 uv run baymax site --exemplo
@@ -33,10 +33,15 @@ uv run baymax perfil --exemplo --sem-ia
 
 1. **Riot:** gere uma em <https://developer.riotgames.com/>. A chave de desenvolvimento vence
    em 24 horas. Copie `.env.example` para `.env` e preencha `RIOT_API_KEY`.
-2. **Claude:** rode `ant auth login` ([como instalar o `ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart))
-   ou defina `ANTHROPIC_API_KEY` no `.env`. O uso é cobrado na sua conta da API.
+2. **Gemini:** crie uma grátis em <https://aistudio.google.com/apikey> e preencha
+   `GEMINI_API_KEY` no `.env`. O Google exige 18 anos ou mais.
 
-`--exemplo` sem `--sem-ia` testa o Claude sem precisar da chave da Riot.
+`--exemplo` sem `--sem-ia` testa o Gemini sem precisar da chave da Riot.
+
+O Baymax usa o Gemini 3.8 Flash nas análises e nos planos e o 3.5 Flash-Lite no chat. Se a cota de
+um acaba, o outro responde. O Google não publica os limites gratuitos; saiba como ver os seus em
+<https://aistudio.google.com/docs/rate-limits>. Análises e planos ficam guardados e não gastam a cota de
+novo.
 
 ## Site
 
@@ -49,9 +54,11 @@ rode `uv run baymax site --rede` e abra `http://IP-DO-COMPUTADOR:8000`. Com `--r
 pessoa na mesma rede consegue usar o site com as suas chaves. O site não tem login, então não o
 publique na internet assim.
 
-Em "Preparar", escolha seu campeão, o oponente e a posição. O Claude pesquisa na web a build e o
-confronto e monta o plano só com itens, runas e feitiços que existem na versão atual do jogo. O
-plano fica guardado até sair uma versão nova. Ele pode errar: confira as fontes na tela.
+Em "Preparar", escolha seu campeão, o oponente e a posição. As builds vêm de partidas ranqueadas
+recentes: o Baymax começa pelas suas e segue por quem jogou com você, então a amostra fica perto do
+seu nível. Enquanto o site está aberto, ele junta até 1.500 partidas por versão do jogo, a cerca de
+20 por minuto. Com um campeão pouco jogado, a primeira busca pode achar poucas partidas, e a tela
+avisa. O plano é refeito quando sai uma versão nova. As dicas são escritas por uma IA e podem errar.
 
 ## Opções
 
@@ -66,17 +73,21 @@ plano fica guardado até sair uma versão nova. Ele pode errar: confira as fonte
 - `riot.py` baixa partidas e timelines e guarda uma cópia em `~/.cache/baymax`.
 - `metrics.py` calcula os fatos, sem IA. Entram só partidas de Summoner's Rift contra outros
   jogadores, sem remake.
-- `coach.py` envia os fatos ao Claude. Na análise e no perfil, cada ponto precisa citar fatos
+- `coach.py` envia os fatos ao Gemini. Na análise e no perfil, cada ponto precisa citar fatos
   que existem; o que não tiver base é descartado, e os números exibidos como evidência vêm do
   cálculo, não do modelo. No chat não há essa checagem.
 - `gamedata.py` lê campeões, itens, runas e imagens do Data Dragon, da Riot, e confere de hora em
   hora se saiu uma versão nova.
+- `builds.py` junta partidas ranqueadas e vê o que os jogadores compraram com cada campeão.
 - `prep.py` monta o plano da partida e descarta o que não existe na versão atual.
 - `web.py` e `site/` são o servidor e as telas.
 - `sample.py` inventa as partidas do modo `--exemplo`.
 
-O Claude recebe campeões, métricas e datas das partidas, sem o Riot ID de ninguém. O modelo
-usado, Claude Opus 5.6, exige retenção de dados por 30 dias na Anthropic.
+O Gemini recebe campeões, métricas e datas das partidas e o que você escreve no chat, sem o Riot ID
+de ninguém. Na cota gratuita, o Google
+[pode usar essas conversas para melhorar os produtos dele](https://aistudio.google.com/docs/terms),
+e revisores humanos podem lê-las. Não escreva nada pessoal no chat. Os mesmos termos não permitem
+oferecer a menores de 18 anos um aplicativo que use essa API.
 
 O Baymax não dá nota nem estima MMR, porque a
 [política da Riot](https://support-developer.riotgames.com/hc/en-us/articles/22698698001939-League-of-Legends)

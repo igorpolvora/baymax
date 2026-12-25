@@ -77,7 +77,6 @@ button:disabled { cursor: default; opacity: .55; }
 .bubble p + p { margin-top: 10px; }
 .bubble.mine { align-self: flex-end; max-width: min(520px, 86%); border-radius: 26px 26px 8px 26px; background: var(--sun-soft); }
 .chatcard { align-self: flex-start; width: min(620px, 100%); gap: 14px; }
-.sources { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 15px; }
 .typing { display: flex; gap: 7px; padding: 6px 2px; }
 .typing i { width: 10px; height: 10px; border-radius: 50%; background: var(--blue); animation: dot 1.2s infinite; }
 .typing i:nth-child(2) { animation-delay: .15s; }

@@ -296,7 +296,7 @@ def summarize(match: dict[str, Any], timeline: dict[str, Any], puuid: str) -> Ma
 
 
 def default_goals(matches: list[Match]) -> dict[str, float]:
-    """Metas a partir das médias, para quando não há uma análise do Claude."""
+    """Metas a partir das médias, para quando não há uma análise do Gemini."""
     goals: dict[str, float] = {}
     if deaths := average(matches, "mortes"):
         goals["mortes"] = max(3, round(deaths * 0.8))

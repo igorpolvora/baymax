@@ -290,12 +290,11 @@
      }
     ]
    }
-  ],
-  "aviso": ""
+  ]
  },
- "fontes": {
-  "https://op.gg/lol/champions/ahri/build": "OP.GG, build de Ahri",
-  "https://mid.gg/champion/Ahri/vs/Syndra": "MID.GG, Ahri contra Syndra"
- },
- "consultado_em": "25/12/2026"
+ "consultado_em": "25/12/2026",
+ "aviso": "Plano de exemplo, montado com dados do OP.GG e do MID.GG.",
+ "partidas": 0,
+ "vitorias": 0,
+ "contra": 0
 }

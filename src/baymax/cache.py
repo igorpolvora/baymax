@@ -1,4 +1,4 @@
-"""Guarda em disco o que é caro gerar, como análises e planos do Claude."""
+"""Guarda em disco o que é caro gerar, como análises e planos do Gemini."""
 
 from __future__ import annotations
 
@@ -26,12 +26,16 @@ class ModelCache:
             return None
 
     def get_or_create(
-        self, key: tuple[str, ...], kind: type[Item], create: Callable[[], Item]
+        self,
+        key: tuple[str, ...],
+        kind: type[Item],
+        create: Callable[[], Item],
+        fresh: Callable[[Item], bool] = lambda item: True,
     ) -> Item:
-        # A trava evita pagar duas vezes se o mesmo pedido chegar em paralelo.
+        # A trava evita gastar a cota duas vezes se o mesmo pedido chegar em paralelo.
         with self._locks[self._path(key).name]:
             item = self.get(key, kind)
-            if item is None:
+            if item is None or not fresh(item):
                 item = create()
                 self._folder.mkdir(parents=True, exist_ok=True)
                 self._path(key).write_text(item.model_dump_json(), encoding="utf-8")

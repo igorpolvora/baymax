@@ -6,6 +6,7 @@ import json
 import os
 from collections import OrderedDict
 from collections.abc import Iterator
+from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
 from threading import Lock
@@ -17,8 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import prep
+from .builds import Collector, Sample
 from .cache import ModelCache
-from .coach import MODEL, Coach, Conversation, Profile, Review
+from .coach import BEST_MODEL, Coach, Conversation, Profile, Review
 from .errors import BaymaxError, CredentialError, RiotError
 from .gamedata import GameData, GameDataSource
 from .metrics import METRICS, ROLES, Match, average, default_goals
@@ -60,6 +62,7 @@ class Site:
         sample: bool = False,
         coach: Coach | None = None,
         gamedata: GameDataSource | None = None,
+        collect: bool = True,
     ):
         self.sample = sample
         self.gamedata = gamedata or GameDataSource()
@@ -68,6 +71,8 @@ class Site:
         self._coach = coach
         self._players: OrderedDict[tuple[str, str], list[Match]] = OrderedDict()
         self._chats: OrderedDict[tuple[str, str, str], Conversation] = OrderedDict()
+        self._collect = collect
+        self._collectors: dict[str, Collector] = {}
         self._lock = Lock()
 
     @property
@@ -92,6 +97,8 @@ class Site:
                 )
             source = RiotClient(api_key, region=player.regiao, cache_dir=self._cache_dir)
         matches = source.recent_matches(player.jogador, MATCH_COUNT)
+        if not self.sample:
+            self._collector(player, api_key)
         with self._lock:
             _remember(self._players, key, matches, MAX_PLAYERS)
             # Uma conversa antiga não conhece as partidas novas.
@@ -100,6 +107,41 @@ class Site:
                     del self._chats[chat]
         return matches
 
+    def enough_games(self, player: PlanRequest, data: GameData) -> bool:
+        collector = self._collectors.get(player.regiao)
+        return collector is not None and collector.has_enough(
+            data, player.campeao, player.posicao
+        )
+
+    def builds(self, player: PlanRequest, data: GameData) -> Sample:
+        self.matches(player)
+        return self._collectors[player.regiao].sample(
+            data, player.campeao, player.oponente, player.posicao
+        )
+
+    def plan(self, request: PlanRequest, data: GameData) -> prep.SourcedPlan:
+        coach = self.coach  # sem chave, falha antes de gastar chamadas da Riot
+        if self.sample:
+            sample = Sample([], [], [], [], [])
+        else:
+            sample = self.builds(request, data)
+        return prep.make_plan(
+            coach, data, sample, request.campeao, request.oponente, request.posicao
+        )
+
+    def _collector(self, player: Player, api_key: str) -> None:
+        with self._lock:
+            if player.regiao in self._collectors:
+                return
+            riot = RiotClient(
+                api_key, region=player.regiao, cache_dir=self._cache_dir, wait=False
+            )
+            folder = self._cache_dir / "builds" / player.regiao
+            collector = Collector(riot, folder, player.jogador)
+            self._collectors[player.regiao] = collector
+        if self._collect:
+            collector.start(self.gamedata.current)
+
     def match(self, request: MatchRequest) -> Match:
         for match in self.matches(request):
             if match.id == request.partida:
@@ -107,13 +149,14 @@ class Site:
         raise RiotError("Essa partida não está entre as últimas que eu carreguei.")
 
     def review_key(self, player: Player, match: Match) -> tuple[str, ...]:
-        return ("analise-1", MODEL, *self._key(player), match.id)
+        return ("analise-2", BEST_MODEL, *self._key(player), match.id)
 
     def chat(self, request: ChatRequest) -> Conversation:
         matches = self.matches(request)
         key = (request.conversa, *self._key(request))
+        items = prep.shop(self.gamedata.current())
         with self._lock:
-            chat = self._chats.get(key) or self.coach.chat(matches)
+            chat = self._chats.get(key) or self.coach.chat(matches, items)
             _remember(self._chats, key, chat, MAX_CHATS)
         return chat
 
@@ -173,7 +216,7 @@ def create_app(site: Site) -> FastAPI:
     @app.post("/api/perfil")
     def profile(request: Player) -> dict[str, Any]:
         matches = site.matches(request)
-        key = ("perfil-1", MODEL, request.jogador.lower(), *(m.id for m in matches))
+        key = ("perfil-2", BEST_MODEL, request.jogador.lower(), *(m.id for m in matches))
         result = site.cache.get_or_create(key, Profile, lambda: site.coach.profile(matches))
         return {
             "resumo": result.resumo,
@@ -191,10 +234,15 @@ def create_app(site: Site) -> FastAPI:
             text = files(__package__).joinpath("plano_exemplo.json").read_text(encoding="utf-8")
             sourced = prep.SourcedPlan.model_validate_json(text)
         else:
+            # Um plano feito com poucas partidas é refeito quando a amostra cresce, ou em outro dia.
+            today = f"{datetime.now().astimezone():%d/%m/%Y}"
             sourced = site.cache.get_or_create(
                 prep.cache_key(data, champion, opponent, request.posicao),
                 prep.SourcedPlan,
-                lambda: prep.make_plan(site.coach, data, champion, opponent, request.posicao),
+                lambda: site.plan(request, data),
+                fresh=lambda p: (
+                    p.solid or (p.consultado_em == today and not site.enough_games(request, data))
+                ),
             )
         return {
             **prep.present(sourced, data, champion, opponent),
@@ -213,7 +261,7 @@ def create_app(site: Site) -> FastAPI:
 
 
 def _chat_lines(conversation: Conversation, message: str) -> Iterator[str]:
-    """Uma linha de JSON por evento: pedaços de texto e, no fim, as fontes ou um erro."""
+    """Uma linha de JSON por evento: pedaços de texto e, se algo falhar, um erro."""
 
     def line(event: dict[str, Any]) -> str:
         return json.dumps(event, ensure_ascii=False) + "\n"
@@ -223,8 +271,6 @@ def _chat_lines(conversation: Conversation, message: str) -> Iterator[str]:
             yield line({"texto": text})
     except BaymaxError as error:
         yield line(_error(error))
-    else:
-        yield line({"fontes": [{"url": u, "titulo": t} for u, t in conversation.sources.items()]})
 
 
 def _error(error: BaymaxError) -> dict[str, Any]:
